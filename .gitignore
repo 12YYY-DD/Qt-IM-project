@@ -2,6 +2,7 @@
 /build/
 /build_*/
 /cmake-build-*/
+/user/1/test/
 
 # CMake / Qt generated files
 CMakeCache.txt
