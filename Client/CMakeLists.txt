@@ -18,15 +18,14 @@ include_directories(D:/QT/6.9.3/mingw_64/include/QtSql)
 set(SOURCES
     main.cpp
     chat.cpp
+    chatcache.cpp
     client.cpp
     file.cpp
-    uploader.cpp
     friend.cpp
     index.cpp
     onlineuser.cpp
     protocol.cpp
     reshandler.cpp
-    share.cpp
 )
 
 set(UI_FILES
@@ -36,7 +35,6 @@ set(UI_FILES
     friend.ui
     index.ui
     onlineuser.ui
-    share.ui
 )
 
 set(RCC_FILES
@@ -44,6 +42,9 @@ set(RCC_FILES
     icon.qrc
 )
 
-add_executable(Client ${SOURCES} ${UI_FILES} ${RCC_FILES})
+qt_add_executable(Client ${SOURCES} ${UI_FILES} ${RCC_FILES})
+if(WIN32)
+    set_target_properties(Client PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 target_include_directories(Client PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(Client PRIVATE Qt6::Widgets Qt6::Network Qt6::Sql)

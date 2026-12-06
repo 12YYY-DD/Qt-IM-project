@@ -18,6 +18,8 @@ include_directories(D:/QT/6.9.3/mingw_64/include/QtSql)
 set(SOURCES
     main.cpp
     msghandler.cpp
+    chatservice.cpp
+    fileservice.cpp
     mytcpserver.cpp
     mytcpsocket.cpp
     operatedb.cpp

@@ -1,257 +1,119 @@
 #include "mytcpsocket.h"
-#include "protocol.h"
 #include "operatedb.h"
 #include "mytcpserver.h"
-#include <QFileInfo>
+#include "chatservice.h"
+#include "../filewire.h"
+#include "../friendwire.h"
+#include <QTimer>
 
-MyTcpSocket::MyTcpSocket()
+MyTcpSocket::MyTcpSocket() : m_pmh(new Msghandler), files(*this)
 {
-    m_pmh=new Msghandler;
-    m_iUploadTotalSize = 0;
-    m_iUploadReceivedSize = 0;
-    m_bUploadInProgress = false;
+    auto *lease = new QTimer(this);
+    lease->setSingleShot(true);
+    lease->setInterval(45000);
+    connect(lease, &QTimer::timeout, this, &QTcpSocket::abort);
+    connect(this, &QTcpSocket::readyRead, lease, qOverload<>(&QTimer::start));
+    lease->start();
 }
 
 MyTcpSocket::~MyTcpSocket()
 {
-    if(m_uploadFile.isOpen())
-    {
-        m_uploadFile.close();
-    }
     delete m_pmh;
 }
 
 void MyTcpSocket::sendMsg(PDU *pdu)
 {
-    if(pdu==NULL)
-    {
-        return;
-    }
-    this->write((char*)pdu,pdu->uiTotalLen);
-    qDebug()<<"send msg pdu->uiTotalLen"<<pdu->uiTotalLen
-          <<"pdu->uiMsgLen"<<pdu->uiMsgLen
-          <<"pdu->uiType"<<pdu->uiType
-          <<"pdu->caData"<<pdu->caData
-          <<"pdu->caData"<<pdu->caData+32
-          <<"pdu->caMsg"<<pdu->caMsg;
+    if (pdu)
+        write(reinterpret_cast<char *>(pdu), pdu->uiTotalLen);
     free(pdu);
-    pdu=NULL;
-}
-
-PDU *MyTcpSocket::readMsg()
-{
-    qDebug()<<"readMsg接受消息长度"<<this->bytesAvailable();
-
-    uint uiPDULen=0;
-    this->read((char*)&uiPDULen,sizeof(uint));//读取pdu总长度
-
-    uint uiMsgLen=uiPDULen-sizeof(PDU);
-    PDU* pdu =mkPDU(uiMsgLen);
-    this->read((char*)pdu+sizeof(uint),uiPDULen-sizeof(uint));
-    qDebug()<<"send msg pdu->uiTotalLen"<<pdu->uiTotalLen
-          <<"pdu->uiMsgLen"<<pdu->uiMsgLen
-          <<"pdu->uiType"<<pdu->uiType
-          <<"pdu->caData"<<pdu->caData
-          <<"pdu->caData"<<pdu->caData+32
-           <<"pdu->caMsg"<<pdu->caMsg;
-    return pdu;
 }
 
 PDU *MyTcpSocket::handleMsg(PDU *pdu)
 {
+    if (pdu->uiType >= FileWire::List && pdu->uiType <= FileWire::Share) {
+        files.handle(pdu);
+        return nullptr;
+    }
+    if (pdu->uiType >= FriendWire::List && pdu->uiType <= FriendWire::Ping) {
+        if (pdu->uiType == FriendWire::Ping)
+            return FriendWire::packet(FriendWire::Pong);
+        if (m_strLoginName.isEmpty())
+            return FriendWire::packet(FriendWire::Result, {{"error","请先登录"}});
+        auto &server = MyTcpServer::getInstance();
+        auto &db = operateDB::getInstance();
+        if (pdu->uiType == FriendWire::List) {
+            server.pushFriends(m_strLoginName);
+            return nullptr;
+        }
+        const auto data = ChatWire::decode(pdu);
+        if (pdu->uiType == FriendWire::Search) {
+            const auto account = db.findAccount(data.value("peer").toString());
+            return FriendWire::packet(FriendWire::Result, {{"search",true},{"peer",account},
+                                                           {"online",server.isOnline(account)}});
+        }
+        const auto peer = db.findAccount(data.value("peer").toString());
+        const auto reason = db.changeFriend(pdu->uiType, m_strLoginName, peer,
+                                             data.value("accept").toBool(), data.value("id").toString());
+        if (reason.isEmpty()) {
+            server.pushFriends(m_strLoginName);
+            server.pushFriends(peer);
+        }
+        return FriendWire::packet(FriendWire::Result, {{"operation",int(pdu->uiType)},{"error",reason}});
+    }
 
-    PDU *respdu=NULL;
-    m_pmh->pdu=pdu;
-    qDebug()<<"send handle pdu->uiTotalLen"<<pdu->uiTotalLen
-          <<"pdu->uiMsgLen"<<pdu->uiMsgLen
-          <<"pdu->uiType"<<pdu->uiType
-          <<"pdu->caData"<<pdu->caData
-          <<"pdu->caData"<<pdu->caData+32
-           <<"pdu->caMsg"<<pdu->caMsg;
-    switch (pdu->uiType)
-    {
-        case ENUM_MSG_TYPE_REGIST_REQUEST:
-        {
-            respdu= m_pmh->regist();
-            break;
+    m_pmh->pdu = pdu;
+    switch (pdu->uiType) {
+    case ChatWire::Send:
+    case ChatWire::Sync:
+    case ChatWire::Received:
+    case ChatWire::Read:
+        ChatService::handle(*this, pdu);
+        break;
+    case ENUM_MSG_TYPE_REGIST_REQUEST:
+        if (m_strLoginName.isEmpty())
+            return m_pmh->regist();
+        break;
+    case ENUM_MSG_TYPE_LOGIN_REQUEST:
+        if (m_strLoginName.isEmpty())
+            return m_pmh->login(m_strLoginName);
+        break;
+    case ENUM_MSG_TYPE_ONLINEUSER_REQUEST:
+        if (!m_strLoginName.isEmpty()) {
+            const auto accounts = MyTcpServer::getInstance().onlineAccounts();
+            auto *reply = mkPDU(accounts.size() * 32);
+            for (qsizetype i = 0; i < accounts.size(); ++i) {
+                const auto name = accounts[i].toUtf8();
+                memcpy(reply->caMsg + i * 32, name.constData(), qMin<qsizetype>(32, name.size()));
+            }
+            reply->uiType = ENUM_MSG_TYPE_ONLINEUSER_RESPOND;
+            return reply;
         }
-        case ENUM_MSG_TYPE_LOGIN_REQUEST:
-        {
-            respdu= m_pmh->login(m_strLoginName);
-            break;
-        }
-        case ENUM_MSG_TYPE_FIND_REQUEST:
-        {
-            respdu= m_pmh->finduser();
-            break;
-        }
-        case ENUM_MSG_TYPE_ONLINEUSER_REQUEST:
-        {
-            respdu= m_pmh->onlineuser();
-            break;
-        }
-        case ENUM_MSG_TYPE_FLUSHFRIEND_REQUEST:
-        {
-            respdu= m_pmh->flushfriend();
-            break;
-        }
-        case ENUM_MSG_TYPE_ADDFRIEND_REQUEST:
-        {
-            respdu= m_pmh->addfriend();
-            break;
-        }
-        case ENUM_MSG_TYPE_DELFRIEND_REQUEST:
-        {
-            respdu= m_pmh->delfriend();
-            break;
-        }
-        case ENUM_MSG_TYPE_CHAT_REQUEST:
-        {
-            respdu= m_pmh->chat();
-            break;
-        }
-        case ENUM_MSG_TYPE_ADDFRIENDAGREE_REQUEST:
-        {
-            respdu= m_pmh->addfriendagree();
-            break;
-        }
-        case ENUM_MSG_TYPE_CREATEFILE_REQUEST:
-        {
-            respdu= m_pmh->createfile();
-            break;
-        }
-        case ENUM_MSG_TYPE_FLUSHFILE_REQUEST:
-        {
-            respdu= m_pmh->flushfile();
-            break;
-        }
-        case ENUM_MSG_TYPE_DELFILE_REQUEST:
-        {
-            respdu= m_pmh->delfile();
-            break;
-        }
-        case ENUM_MSG_TYPE_RENAME_REQUEST:
-        {
-            respdu= m_pmh->rename();
-            break;
-        }
-        case ENUM_MSG_TYPE_UPLOADFILE_INIT_REQUEST:
-        {
-            respdu = handleUploadInit(pdu);
-            break;
-        }
-        case ENUM_MSG_TYPE_UPLOADFILE_CONTENT_REQUEST:
-        {
-            respdu = handleUploadContent(pdu);
-            break;
-        }
-        default:
         break;
     }
-
-
-    return respdu;
-}
-
-PDU *MyTcpSocket::handleUploadInit(PDU *pdu)
-{
-    char caFileName[32] = {'\0'};
-    qint64 iFileSize = 0;
-    memcpy(caFileName, pdu->caData, 32);
-    memcpy(&iFileSize, pdu->caData + 32, sizeof(qint64));
-
-    QString strDirPath = pdu->caMsg;
-    QString strFilePath = QString("%1/%2").arg(strDirPath).arg(caFileName);
-
-    if(m_uploadFile.isOpen())
-    {
-        m_uploadFile.close();
-    }
-
-    m_uploadFile.setFileName(strFilePath);
-    bool ret = m_uploadFile.open(QIODevice::WriteOnly | QIODevice::Truncate);
-    if(ret)
-    {
-        m_iUploadTotalSize = iFileSize;
-        m_iUploadReceivedSize = 0;
-        m_bUploadInProgress = true;
-    }
-    else
-    {
-        m_iUploadTotalSize = 0;
-        m_iUploadReceivedSize = 0;
-        m_bUploadInProgress = false;
-    }
-
-    PDU* respdu = mkPDU();
-    respdu->uiType = ENUM_MSG_TYPE_UPLOADFILE_INIT_RESPOND;
-    memcpy(respdu->caData, &ret, sizeof(bool));
-    return respdu;
-}
-
-PDU *MyTcpSocket::handleUploadContent(PDU *pdu)
-{
-    if(!m_bUploadInProgress || !m_uploadFile.isOpen())
-    {
-        return NULL;
-    }
-
-    qint64 iWriteSize = m_uploadFile.write(pdu->caMsg, pdu->uiMsgLen);
-    if(iWriteSize < 0)
-    {
-        bool ret = false;
-        m_uploadFile.close();
-        m_bUploadInProgress = false;
-        m_iUploadTotalSize = 0;
-        m_iUploadReceivedSize = 0;
-        PDU* respdu = mkPDU();
-        respdu->uiType = ENUM_MSG_TYPE_UPLOADFILE_FINISH_RESPOND;
-        memcpy(respdu->caData, &ret, sizeof(bool));
-        return respdu;
-    }
-
-    m_iUploadReceivedSize += iWriteSize;
-    if(m_iUploadReceivedSize < m_iUploadTotalSize)
-    {
-        return NULL;
-    }
-
-    bool ret = (m_iUploadReceivedSize == m_iUploadTotalSize);
-    m_uploadFile.flush();
-    m_uploadFile.close();
-    m_bUploadInProgress = false;
-    m_iUploadTotalSize = 0;
-    m_iUploadReceivedSize = 0;
-
-    PDU* respdu = mkPDU();
-    respdu->uiType = ENUM_MSG_TYPE_UPLOADFILE_FINISH_RESPOND;
-    memcpy(respdu->caData, &ret, sizeof(bool));
-    return respdu;
+    return nullptr;
 }
 
 void MyTcpSocket::recvMsg()
 {
-    qDebug()<<"recvMsg接受消息长度"<<this->bytesAvailable();
-    QByteArray data = this->readAll();
-    buffer.append(data);
-    while(buffer.size()>=int(sizeof (PDU)))
-    {
-        PDU* pdu=(PDU*)buffer.data();
-        if(buffer.size()<int(pdu->uiTotalLen))
-        {
-            break;
+    buffer.append(readAll());
+    while (buffer.size() >= qsizetype(sizeof(PDU))) {
+        const auto *header = reinterpret_cast<const PDU *>(buffer.constData());
+        if (header->uiTotalLen < sizeof(PDU) || header->uiTotalLen > 16 * 1024 * 1024 ||
+            header->uiMsgLen != header->uiTotalLen - sizeof(PDU)) {
+            buffer.clear();
+            abort();
+            return;
         }
-        PDU* respdu=handleMsg(pdu);
-        sendMsg(respdu);
-        buffer.remove(0,pdu->uiTotalLen);
+        if (buffer.size() < header->uiTotalLen)
+            return;
+        QByteArray frame = buffer.left(header->uiTotalLen);
+        buffer.remove(0, frame.size());
+        sendMsg(handleMsg(reinterpret_cast<PDU *>(frame.data())));
     }
-
 }
 
 void MyTcpSocket::ClientOffLine()
 {
-    operateDB::getInstance().handleOffline(m_strLoginName.toStdString().c_str());
     MyTcpServer::getInstance().removeSocket(this);
+    ChatService::archive(m_strLoginName);
 }
-
-

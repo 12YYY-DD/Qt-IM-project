@@ -1,66 +1,63 @@
 #include "mytcpserver.h"
-#include "mytcpsocket.h"
-#include "clienttask.h"
+#include "operatedb.h"
+#include "../friendwire.h"
 
-MyTcpServer &MyTcpServer::getInstance()//服务器单例模式
+MyTcpServer &MyTcpServer::getInstance()
 {
     static MyTcpServer instance;
     return instance;
 }
 
-void MyTcpServer::incomingConnection(qintptr handle)//用子类重写函数
+void MyTcpServer::incomingConnection(qintptr handle)
 {
-    qDebug()<<"新客户端连接";
-    MyTcpSocket* pTcpsocket = new MyTcpSocket;//创建一个MyTcpSocket对象通信，pTcpsocket是指向对象的指针
-    pTcpsocket->setSocketDescriptor(handle);//使用pTcpsocket指针来指向handle可以收发数据
-    m_tcpSocketList.append(pTcpsocket);//将所有被指向的客户端存放到表里，管理客户端连接
-
-    // create a ClientTask and start it in the thread pool
-    ClientTask* task = new ClientTask(pTcpsocket);
-    m_threadPool.start(task);
-    /*for(int i=0;i<m_tcpSocketList.size();i++)
-    {
-        qDebug()<<m_tcpSocketList[i];
-    }*/
-}
-
-void MyTcpServer::removeSocket(MyTcpSocket *mysocket)
-{
-     if(mysocket==NULL)
-     {
-        return;
-     }
-     m_tcpSocketList.removeOne(mysocket);
-     mysocket->deleteLater();
-     mysocket=NULL;
-     for(int i=0;i<m_tcpSocketList.size();i++)
-     {
-         qDebug()<<m_tcpSocketList[i]->m_strLoginName;
-     }
-}
-
-void MyTcpServer::resend(char *tarName, PDU *pdu)//转发函数
-{
-    if(tarName==NULL||pdu==NULL)
-    {
+    auto *socket = new MyTcpSocket;
+    socket->setParent(this);
+    if (!socket->setSocketDescriptor(handle)) {
+        socket->deleteLater();
         return;
     }
-    for(int i=0;i<m_tcpSocketList.size();i++)
-    {
-        if(tarName==m_tcpSocketList[i]->m_strLoginName)
-        {
-            m_tcpSocketList[i]->write((char*)pdu,pdu->uiTotalLen);
-            qDebug()<<"resend msg pdu->uiTotalLen"<<pdu->uiTotalLen
-                  <<"pdu->uiMsgLen"<<pdu->uiMsgLen
-                  <<"pdu->uiType"<<pdu->uiType
-                  <<"pdu->caData"<<pdu->caData
-                  <<"pdu->caData"<<pdu->caData+32
-                   <<"pdu->caMsg"<<pdu->caMsg;
-        }
-    }
+    sockets.append(socket);
+    connect(socket, &QTcpSocket::readyRead, socket, &MyTcpSocket::recvMsg);
+    connect(socket, &QTcpSocket::disconnected, socket, &MyTcpSocket::ClientOffLine);
 }
 
-MyTcpServer::MyTcpServer()
+void MyTcpServer::removeSocket(MyTcpSocket *socket)
 {
+    sockets.removeOne(socket);
+    socket->deleteLater();
+}
 
+bool MyTcpServer::isOnline(const QString &account) const
+{
+    return onlineAccounts().contains(account);
+}
+
+QStringList MyTcpServer::onlineAccounts() const
+{
+    QStringList names;
+    for (const auto *socket : sockets) {
+        if (!socket->m_strLoginName.isEmpty() && socket->state() == QAbstractSocket::ConnectedState)
+            names.append(socket->m_strLoginName);
+    }
+    return names;
+}
+
+void MyTcpServer::resend(const QString &account, PDU *packet)
+{
+    for (auto *socket : sockets) {
+        if (socket->m_strLoginName == account && socket->state() == QAbstractSocket::ConnectedState)
+            socket->write(reinterpret_cast<char *>(packet), packet->uiTotalLen);
+    }
+    free(packet);
+}
+
+void MyTcpServer::pushFriends(const QString &account)
+{
+    if (!isOnline(account))
+        return;
+    const auto state = operateDB::getInstance().friendState(account);
+    if (!state.isEmpty())
+        resend(account, FriendWire::packet(FriendWire::State, state));
+    else
+        resend(account, FriendWire::packet(FriendWire::Result, {{"operation",int(FriendWire::List)},{"error","好友列表读取失败，将重新连接"}}));
 }

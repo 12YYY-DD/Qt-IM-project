@@ -1,33 +1,26 @@
-#ifndef OPRERATEDB_H
-#define OPRERATEDB_H
+#pragma once
 
 #include <QObject>
+#include <QJsonObject>
 #include <QSqlDatabase>
+
 class operateDB : public QObject
 {
     Q_OBJECT
 public:
-    QSqlDatabase m_db;
-    ~operateDB();
-    void connect();
-    static operateDB& getInstance();
-    bool handleRegist(char* caName,char* caPwd);
-    bool handleLogin(char *caName, char *caPwd);
-    void handleOffline(const char* caName);
-    int handleFind(const char* caName);
-    QStringList handleOnlineUser();
-    QStringList handleFlushFriend(const char* caName);
-    int handleAddfriend(char *caCurName, char *caTarName);
-    bool handleDelFriend(char *caCurName, char *caTarName);
-    bool handleAddfriendAgree(char *caCurName, char *caTarName);
+    static operateDB &getInstance();
+    bool connect();
+    bool initialize();
+    bool handleRegist(const QString &name, const QString &password);
+    bool handleLogin(const QString &name, const QString &password, QString &account);
 
+    QJsonObject friendState(const QString &owner);
+    QString findAccount(const QString &name);
+    QString changeFriend(unsigned operation, const QString &owner, const QString &peer,
+                         bool accept, const QString &requestId);
+    bool canSend(const QString &owner, const QString &peer, const QString &epoch);
+    bool canAccessConversation(const QString &owner, const QString &peer);
 private:
     explicit operateDB(QObject *parent = nullptr);
-    operateDB(const operateDB& instance)=delete;
-    operateDB& operator=(const operateDB&)=delete;
-
-signals:
-
+    QSqlDatabase m_db;
 };
-
-#endif // OPRERATEDB_H

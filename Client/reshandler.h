@@ -1,32 +1,10 @@
-#ifndef RESHANDLER_H
-#define RESHANDLER_H
-
+#pragma once
 #include "protocol.h"
-
-
 
 class ResHandler
 {
 public:
-    PDU* pdu;
-    void regist();
-    void login();
-    void finduser();
-    void onlineuser();
-    void flushfriend();
-    void addfriend();
-    void delfriend();
-    void chat();
-    void addfriendresend();
-    void addfriendagree();
-    void createmkdir();
-    void flushfile();
-    void delfile();
-    void rename();
-    void uploadfileinit();
-    void uploadfilefinish();
-    void uploadfileerror();
-    ResHandler();
+    void regist(const PDU *packet);
+    void login(const PDU *packet);
+    void onlineuser(const PDU *packet);
 };
-
-#endif // RESHANDLER_H

@@ -1,8 +1,10 @@
 # Build output
 /build/
+/dist/
+/user.transfers/
 /build_*/
 /cmake-build-*/
-/user/1/test/
+/user/
 
 # CMake / Qt generated files
 CMakeCache.txt

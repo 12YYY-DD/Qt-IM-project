@@ -1,27 +1,20 @@
-#ifndef MYTCPSERVER_H
-#define MYTCPSERVER_H
+#pragma once
 
+#include <QTcpServer>
+#include <QList>
 #include "mytcpsocket.h"
 
-#include <QObject>
-#include <QTcpServer>
-
-#include <QList>
-#include <QThreadPool>
 class MyTcpServer : public QTcpServer
 {
     Q_OBJECT
 public:
-   static MyTcpServer& getInstance();
-   void incomingConnection(qintptr handle) override;//每次连接自动调用
-   void removeSocket(MyTcpSocket *mysocket);
-   void resend(char* tarName,PDU*pdu);
-private://单例模式
-    MyTcpServer();
-    MyTcpServer(const MyTcpServer& instance)=delete;
-    MyTcpServer& operator=(const MyTcpServer&)=delete;
-    QList<MyTcpSocket*> m_tcpSocketList;//创建一个存储
-    QThreadPool m_threadPool;
+    static MyTcpServer &getInstance();
+    void incomingConnection(qintptr handle) override;
+    void removeSocket(MyTcpSocket *socket);
+    bool isOnline(const QString &account) const;
+    QStringList onlineAccounts() const;
+    void resend(const QString &account, PDU *packet);
+    void pushFriends(const QString &account);
+private:
+    QList<MyTcpSocket *> sockets;
 };
-
-#endif // MYTCPSERVER_H

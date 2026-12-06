@@ -1,4 +1,5 @@
 #include "client.h"
+#include "../friendwire.h"
 #include "onlineuser.h"
 #include "ui_onlineuser.h"
 
@@ -22,11 +23,8 @@ void OnlineUser::updateOnlineUser(QStringList namelist)
 
 void OnlineUser::on_listWidget_itemDoubleClicked(QListWidgetItem *item)
 {
-    QString strTraName = item->text();
-    QString strCurName = Client::getinstance().m_strLoginName;
-    PDU* pdu=mkPDU();
-    pdu->uiType= ENUM_MSG_TYPE_ADDFRIEND_REQUEST;
-    memcpy(pdu->caData,strCurName.toStdString().c_str(),32);
-    memcpy(pdu->caData+32,strTraName.toStdString().c_str(),32);
-    Client::getinstance().sendMsg(pdu);
+    auto &client = Client::getinstance();
+    if (!client.authenticated() || item->text() == client.m_strLoginName)
+        return;
+    client.sendMsg(FriendWire::packet(FriendWire::Search, {{"peer",item->text()}}));
 }
